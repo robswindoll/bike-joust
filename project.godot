@@ -1,0 +1,19 @@
+; Engine configuration file.
+; Bike Joust - milestone 1 (rideable bike on a flat field)
+
+config_version=5
+
+[application]
+
+config/name="Bike Joust"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.4", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+
+[physics]
+
+common/physics_ticks_per_second=120

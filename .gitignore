@@ -1,0 +1,4 @@
+# Godot 4 import cache and editor state (rebuilt by `godot --import`)
+.godot/
+*.translation
+export_presets.cfg
