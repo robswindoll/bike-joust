@@ -51,7 +51,8 @@ var max_shift_y := 0.15       # m
 var shift_rate := 0.6         # m/s
 var foot_k := 30.0            # low-speed "feet dabbing" stiffness, 1/s^2
 var foot_c := 8.0             # and damping, 1/s
-var fall_angle := deg_to_rad(60.0)
+var no_return_angle := deg_to_rad(55.0)   # lean past this is a crash
+var washout_margin := 1.15    # crash when lateral accel exceeds this times mu*g
 
 const G := 9.81
 const RHO := 1.2
@@ -80,8 +81,11 @@ var shift_x := 0.0
 var shift_y := 0.0
 var wheel_angle := 0.0
 var crank_angle := crank_start   # 0 = right pedal at top, forward rotation positive
+# A crash only raises these flags and freezes the model at its last state.
+# The scene code reads that state and hands the bike and rider to the physics engine.
 var crashed := false
 var crash_reason := ""
+var washed_out := false   # the crash was the tires letting go, not a fall
 
 # ---------------- outputs for display ----------------
 var cadence_rpm := 0.0
@@ -117,6 +121,7 @@ func reset(x := 0.0, z := 0.0, hdg := 0.0) -> void:
 	foot_torque_right = 0.0
 	crashed = false
 	crash_reason = ""
+	washed_out = false
 
 
 ## Sideways hit, as an angular impulse about the ground line (N*m*s, + = pushes right).
@@ -127,8 +132,6 @@ func apply_roll_impulse(impulse: float) -> void:
 
 func step(dt: float) -> void:
 	if crashed:
-		speed = move_toward(speed, 0.0, 6.0 * dt)
-		_advance(dt, 0.0)
 		return
 
 	# --- rider weight shift (takes time to move) ---
@@ -212,11 +215,12 @@ func step(dt: float) -> void:
 	lean += lean_rate * dt
 
 	# --- crash checks ---
-	if absf(lean) > fall_angle:
+	if absf(lean) > no_return_angle:
 		crashed = true
 		crash_reason = "Fell over"
-	elif speed > 2.0 and absf(lat_accel) > 1.15 * mu * G:
+	elif speed > 2.0 and absf(lat_accel) > washout_margin * mu * G:
 		crashed = true
+		washed_out = true
 		crash_reason = "Tires washed out"
 
 	yaw_rate = speed * tan(steer) / wheelbase

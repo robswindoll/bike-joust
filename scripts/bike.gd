@@ -2,6 +2,26 @@ class_name Bike
 extends Node3D
 ## Owns a BikeModel, feeds it input every physics tick, and poses a
 ## placeholder bike + rider from the model state.
+##
+## When the model raises its crashed flag, this node hides itself and hands
+## over to the physics engine (Jolt): one RigidBody3D for the bike and one for
+## the rider, started with the model's position, attitude and velocities.
+## reset() removes those bodies and puts the model-driven bike back.
+
+## First time either crash body hits the ground (wheels do not count).
+signal crash_impact(at: Vector3)
+
+# ---------------- crash tunables ----------------
+var bike_mass := 12.0            # kg
+var rider_mass := 78.0           # kg (the two add up to the model's mass)
+var bike_friction := 0.45        # ground friction coefficient, metal and rubber sliding
+var bike_bounce := 0.3           # restitution, 0..1
+var rider_friction := 0.7
+var rider_bounce := 0.15
+var rider_pop_speed := 1.0       # m/s upward given to the rider so the two part
+var washout_slide_speed := 3.0   # m/s sideways at the tire contacts after a washout
+const BIKE_COM := Vector3(0.0, 0.55, 0.0)      # bike centre of mass, bike frame, m
+const RIDER_COM := Vector3(0.0, 1.10, -0.05)   # rider centre of mass, rider node frame, m
 
 # ---------------- rider and drivetrain geometry ----------------
 # Bike frame: origin on the ground between the wheels, +Y up, -Z forward, +X right.
@@ -19,6 +39,10 @@ const SHIN_RADIUS := 0.05                   # m
 
 var model := BikeModel.new()
 var input := RiderInput.new()
+
+var bike_body: RigidBody3D    # non-null only between a crash and the next reset
+var rider_body: RigidBody3D
+var _impact_reported := false
 
 var _bike_vis: Node3D     # frame, wheels, fork, crank and pedals
 var _rear_wheel: Node3D
@@ -41,14 +65,169 @@ func _ready() -> void:
 
 
 func _physics_process(dt: float) -> void:
+	if rider_body != null:
+		return   # crashed: the physics engine owns the motion until reset()
 	input.apply(model, dt)
 	model.step(dt)
 	_update_pose()
+	if model.crashed:
+		_start_crash()
 
 
 func reset() -> void:
+	_clear_crash()
 	model.reset()
 	_update_pose()
+
+
+## World position of the rider's centre of mass while the crash bodies exist.
+func rider_centre() -> Vector3:
+	return rider_body.global_transform * rider_body.center_of_mass
+
+
+# ---------------------------------------------------------------- crash
+func _start_crash() -> void:
+	var h := model.heading
+	var fwd := Vector3(sin(h), 0.0, -cos(h))
+	var right := Vector3(cos(h), 0.0, sin(h))
+	# model motion: forward speed at the tire contacts, roll about the ground
+	# line (lean > 0 is a right-hand turn about the forward axis), yaw about up
+	var vel := fwd * model.speed
+	var omega := fwd * model.lean_rate - Vector3.UP * model.yaw_rate
+
+	bike_body = _make_body(bike_mass, bike_friction, bike_bounce, BIKE_COM)
+	bike_body.add_child(_bike_vis.duplicate())
+	_add_shapes(bike_body, _bike_vis, Transform3D.IDENTITY)
+
+	rider_body = _make_body(rider_mass, rider_friction, rider_bounce, _rider.position + RIDER_COM)
+	rider_body.add_child(_rider.duplicate())
+	rider_body.add_child(_legs.duplicate())   # legs keep their pose: rigid for now
+	_add_shapes(rider_body, _rider, Transform3D.IDENTITY)
+	_add_shapes(rider_body, _legs, Transform3D.IDENTITY)
+
+	var bike_vel := vel
+	var bike_omega := omega
+	if model.washed_out:
+		# the tires slide toward the outside of the turn, out from under the rider:
+		# half of it as sideways speed, half as extra roll toward the inside
+		var inside := signf(model.lat_accel)
+		bike_vel -= right * inside * washout_slide_speed * 0.5
+		bike_omega += fwd * inside * washout_slide_speed * 0.5 / BIKE_COM.y
+	_launch(bike_body, bike_vel, bike_omega)
+	_launch(rider_body, vel + Vector3.UP * rider_pop_speed, omega)
+
+	get_parent().add_child(bike_body)
+	get_parent().add_child(rider_body)
+	# The rider starts astride the frame, so the two bodies overlap. Letting them
+	# collide would fling them apart; they pass through each other instead.
+	bike_body.add_collision_exception_with(rider_body)
+	bike_body.body_shape_entered.connect(_on_bike_contact)
+	rider_body.body_entered.connect(_on_rider_contact)
+	visible = false
+
+
+func _clear_crash() -> void:
+	if bike_body != null:
+		bike_body.queue_free()
+		rider_body.queue_free()
+		bike_body = null
+		rider_body = null
+	_impact_reported = false
+	visible = true
+
+
+## A rigid body whose origin and axes match this node's, so parts keep their
+## bike-frame coordinates. com is the centre of mass in that frame.
+func _make_body(mass: float, friction: float, bounce: float, com: Vector3) -> RigidBody3D:
+	var b := RigidBody3D.new()
+	b.transform = transform
+	b.mass = mass
+	b.center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	b.center_of_mass = com
+	var pm := PhysicsMaterial.new()
+	pm.friction = friction
+	pm.bounce = bounce
+	b.physics_material_override = pm
+	b.continuous_cd = true
+	b.contact_monitor = true      # needed for the body_entered signals
+	b.max_contacts_reported = 8
+	return b
+
+
+## Starts a body with the given velocity at its origin and angular velocity.
+## The engine wants the velocity of the centre of mass: v_com = v_origin + omega x r.
+func _launch(body: RigidBody3D, origin_vel: Vector3, omega: Vector3) -> void:
+	body.angular_velocity = omega
+	body.linear_velocity = origin_vel + omega.cross(body.basis * body.center_of_mass)
+
+
+## Gives the body one collision shape per placeholder mesh under node, so the
+## collision shapes always match what is drawn. parent_xf is the transform of
+## node's parent in the body's frame.
+func _add_shapes(body: RigidBody3D, node: Node3D, parent_xf: Transform3D) -> void:
+	var xf := parent_xf * node.transform
+	var mi := node as MeshInstance3D
+	if mi != null and not mi.has_meta("no_collide"):
+		var shape: Shape3D = null
+		var is_wheel := false
+		var box := mi.mesh as BoxMesh
+		var cap := mi.mesh as CapsuleMesh
+		var sph := mi.mesh as SphereMesh
+		var tor := mi.mesh as TorusMesh
+		if box != null:
+			var bs := BoxShape3D.new()
+			bs.size = box.size
+			shape = bs
+		elif cap != null:
+			var cs := CapsuleShape3D.new()
+			cs.radius = cap.radius
+			cs.height = cap.height
+			shape = cs
+		elif sph != null:
+			var ss := SphereShape3D.new()
+			ss.radius = sph.radius
+			shape = ss
+		elif tor != null:   # a wheel: a thin disc on the same axis as the rim
+			var cy := CylinderShape3D.new()
+			cy.radius = tor.outer_radius
+			cy.height = 0.05
+			shape = cy
+			is_wheel = true
+		if shape != null:
+			var col := CollisionShape3D.new()
+			col.shape = shape
+			col.transform = xf
+			if is_wheel:
+				col.set_meta("wheel", true)
+			body.add_child(col)
+	for child in node.get_children():
+		var c3 := child as Node3D
+		if c3 != null:
+			_add_shapes(body, c3, xf)
+
+
+func _on_bike_contact(_rid: RID, _other: Node, _other_shape: int, local_shape: int) -> void:
+	if bike_body == null:
+		return
+	# the tires are on the ground from the start; only frame, bars etc. count
+	var hit := bike_body.shape_owner_get_owner(bike_body.shape_find_owner(local_shape)) as Node
+	if hit != null and hit.has_meta("wheel"):
+		return
+	_report_impact(bike_body)
+
+
+func _on_rider_contact(_other: Node) -> void:
+	if rider_body != null:
+		_report_impact(rider_body)
+
+
+func _report_impact(body: RigidBody3D) -> void:
+	if _impact_reported:
+		return
+	_impact_reported = true
+	var at := body.global_transform * body.center_of_mass
+	at.y = 0.0
+	crash_impact.emit(at)
 
 
 ## Places every part from the model state.
@@ -185,6 +364,7 @@ func _wheel(parent: Node3D, at: Vector3, tire: Color, spoke: Color) -> Node3D:
 	for i in 3:   # spokes, so wheel spin is visible
 		var s := _box(pivot, Vector3(0.015, 2.0 * r - 0.06, 0.015), Vector3.ZERO, spoke)
 		s.rotation.x = i * PI / 3.0
+		s.set_meta("no_collide", true)   # inside the wheel's own collision disc
 	return pivot
 
 

@@ -2,15 +2,19 @@ extends Node3D
 ## Milestone 1: builds the practice field, the bike, the camera and the HUD.
 
 const BUMP_IMPULSE := 120.0   # N*m*s, test hit for checking stability
+const SHAKE_AMOUNT := 0.25    # m, camera shake at the first crash impact
+const SHAKE_TIME := 0.4       # s
 
 var bike: Bike
 var cam: ChaseCamera
 var _bump_side := 1.0
+var _dust: CPUParticles3D
 
 
 func _ready() -> void:
 	_build_world()
 	bike = Bike.new()
+	bike.crash_impact.connect(_on_crash_impact)
 	add_child(bike)
 	cam = ChaseCamera.new()
 	cam.target = bike
@@ -42,8 +46,67 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _reset() -> void:
-	bike.reset()
+	bike.reset()   # also removes the crash bodies
+	if is_instance_valid(_dust):
+		_dust.queue_free()
 	cam.snap()
+
+
+func _on_crash_impact(at: Vector3) -> void:
+	cam.shake(SHAKE_AMOUNT, SHAKE_TIME)
+	_dust_puff(at)
+
+
+## One burst of dust-coloured billboards that drift up and fade.
+func _dust_puff(at: Vector3) -> void:
+	if is_instance_valid(_dust):
+		_dust.queue_free()
+	var p := CPUParticles3D.new()
+	p.position = at + Vector3.UP * 0.15
+	p.one_shot = true
+	p.amount = 60
+	p.lifetime = 1.2
+	p.explosiveness = 0.95
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.3
+	p.direction = Vector3.UP
+	p.spread = 75.0
+	p.initial_velocity_min = 1.0
+	p.initial_velocity_max = 3.5
+	p.gravity = Vector3(0, -1.5, 0)
+	p.damping_min = 1.5
+	p.damping_max = 2.5
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.6
+	var fade := Gradient.new()
+	fade.set_color(0, Color(1, 1, 1, 1))
+	fade.set_color(1, Color(1, 1, 1, 0))
+	p.color_ramp = fade
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.5, 0.5)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.72, 0.62, 0.45, 0.35)
+	# round, soft-edged blob instead of a hard square
+	var blob := GradientTexture2D.new()
+	blob.fill = GradientTexture2D.FILL_RADIAL
+	blob.fill_from = Vector2(0.5, 0.5)
+	blob.fill_to = Vector2(1.0, 0.5)
+	var soft := Gradient.new()
+	soft.set_color(0, Color(1, 1, 1, 1))
+	soft.set_color(1, Color(1, 1, 1, 0))
+	blob.gradient = soft
+	mat.albedo_texture = blob
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.billboard_keep_scale = true
+	mat.vertex_color_use_as_albedo = true   # lets the colour ramp fade the puff out
+	quad.material = mat
+	p.mesh = quad
+	add_child(p)
+	p.emitting = true
+	_dust = p
+	get_tree().create_timer(3.0).timeout.connect(p.queue_free)
 
 
 func _bump() -> void:
@@ -93,6 +156,21 @@ void fragment() {
 	gm.shader = sh
 	ground.material_override = gm
 	add_child(ground)
+
+	# ground collider for the crash bodies: a thick slab with its top at y = 0.
+	# Friction 1 and bounce 0 here leave both to each body's own material.
+	var floor_body := StaticBody3D.new()
+	var slab := BoxShape3D.new()
+	slab.size = Vector3(2000, 10, 2000)
+	var slab_shape := CollisionShape3D.new()
+	slab_shape.shape = slab
+	slab_shape.position = Vector3(0, -5, 0)
+	floor_body.add_child(slab_shape)
+	var floor_mat := PhysicsMaterial.new()
+	floor_mat.friction = 1.0
+	floor_mat.bounce = 0.0
+	floor_body.physics_material_override = floor_mat
+	add_child(floor_body)
 
 	# tilt barrier: ride down either side of it (no collision yet)
 	_block(Vector3(0.15, 0.9, 80.0), Vector3(-2.0, 0.45, -70.0), Color(0.9, 0.9, 0.85))
