@@ -14,6 +14,14 @@ extends RefCounted
 ##              + g (shift_x / h) cos(lean)      rider weight offset
 ##              - (v^2 / L) tan(steer) cos(lean) centripetal: steering into the lean rights it
 ##              - (b v / L) steer' cos(lean)     kick from moving the contact patch sideways
+##              + (F_right - F_left) w / m       pedal push, w = lateral pedal offset
+##
+## Drive: each foot works only on its own downstroke. crank_angle = 0 is the
+## right pedal at the top, forward rotation positive, so with s = sin(crank_angle):
+##   T_right = in_pedal_right * T(cadence) * max(pedal_floor, s)    while s >= 0
+##   T_left  = in_pedal_left  * T(cadence) * max(pedal_floor, -s)   while s <  0
+## Freewheel: the crank turns (at wheel speed / gear ratio) only while the foot
+## whose downstroke it is pushes; otherwise it holds its angle.
 
 # ---------------- parameters ----------------
 var mass := 90.0              # bike + rider + lance, kg
@@ -22,12 +30,16 @@ var com_height := 1.10        # h, m
 var com_rear := 0.45          # b, CoM distance ahead of rear contact, m
 var wheel_radius := 0.34      # m
 var gear_ratio := 2.75        # wheel revs per crank rev (e.g. 44/16)
-var max_crank_torque := 120.0 # N*m at zero cadence
+var max_crank_torque := 120.0 # N*m at zero cadence, crank horizontal
 var max_cadence_rpm := 200.0  # torque falls linearly to zero here
+var crank_length := 0.17      # m
+var pedal_offset := 0.10      # w, pedal centre to bike centre plane, m
+var pedal_floor := 0.15       # least fraction of peak torque across a foot's half turn
+var crank_start := deg_to_rad(60.0)   # crank angle at start/reset: right pedal past top
 var cda := 0.45               # drag area, m^2
 var crr := 0.008              # rolling resistance coefficient
 var mu := 0.9                 # tire friction coefficient
-var max_brake_decel := 7.0    # m/s^2 at full brake input
+var max_brake_decel := 7.0    # m/s^2 asked for by either brake at full input
 var max_steer := deg_to_rad(35.0)
 var max_lean := deg_to_rad(40.0)   # largest lean the assisted rider will ask for
 var steer_tau := 0.06         # handlebar response time constant, s
@@ -45,8 +57,10 @@ const G := 9.81
 const RHO := 1.2
 
 # ---------------- inputs (set before step) ----------------
-var in_pedal := 0.0    # 0..1
-var in_brake := 0.0    # 0..1
+var in_pedal_left := 0.0    # 0..1 left foot push
+var in_pedal_right := 0.0   # 0..1 right foot push
+var in_brake_front := 0.0   # 0..1
+var in_brake_rear := 0.0    # 0..1
 var in_steer := 0.0    # -1..1  (assisted: lean command; manual: handlebar angle)
 var in_shift_x := 0.0  # -1..1
 var in_shift_y := 0.0  # -1..1
@@ -65,14 +79,20 @@ var steer_rate := 0.0
 var shift_x := 0.0
 var shift_y := 0.0
 var wheel_angle := 0.0
-var crank_angle := 0.0
+var crank_angle := crank_start   # 0 = right pedal at top, forward rotation positive
 var crashed := false
 var crash_reason := ""
 
 # ---------------- outputs for display ----------------
 var cadence_rpm := 0.0
 var lat_accel := 0.0
-var rear_lift := false   # braking at the pitch-over limit
+var yaw_rate := 0.0      # rad/s, + = turning right
+var rear_lift := false   # front brake at the pitch-over limit
+var rear_skid := false   # rear brake at the rear tire's grip limit
+var power_foot := 1      # whose downstroke it is: +1 right, -1 left
+var driving := false     # that foot is pushing, so the crank is turning
+var foot_torque_left := 0.0    # N*m at the crank
+var foot_torque_right := 0.0   # N*m at the crank
 
 
 func reset(x := 0.0, z := 0.0, hdg := 0.0) -> void:
@@ -86,6 +106,15 @@ func reset(x := 0.0, z := 0.0, hdg := 0.0) -> void:
 	steer_rate = 0.0
 	shift_x = 0.0
 	shift_y = 0.0
+	crank_angle = crank_start
+	yaw_rate = 0.0
+	lat_accel = 0.0
+	cadence_rpm = 0.0
+	rear_lift = false
+	rear_skid = false
+	driving = false
+	foot_torque_left = 0.0
+	foot_torque_right = 0.0
 	crashed = false
 	crash_reason = ""
 
@@ -106,22 +135,42 @@ func step(dt: float) -> void:
 	shift_x = move_toward(shift_x, in_shift_x * max_shift_x, shift_rate * dt)
 	shift_y = move_toward(shift_y, in_shift_y * max_shift_y, shift_rate * dt)
 
-	# --- longitudinal: single gear, torque drops with cadence ---
-	var crank_omega := speed / wheel_radius / gear_ratio
+	# --- longitudinal: single gear, one foot at a time, torque drops with cadence ---
+	var crank_omega := speed / wheel_radius / gear_ratio   # crank speed with the freewheel engaged
 	var max_crank_omega := max_cadence_rpm * TAU / 60.0
-	var torque := in_pedal * max_crank_torque * clampf(1.0 - crank_omega / max_crank_omega, 0.0, 1.0)
-	var f_drive := torque / (gear_ratio * wheel_radius)
+	var t_cadence := max_crank_torque * clampf(1.0 - crank_omega / max_crank_omega, 0.0, 1.0)
+	var s := sin(crank_angle)
+	foot_torque_right = 0.0
+	foot_torque_left = 0.0
+	if s >= 0.0:   # right pedal on its way down
+		power_foot = 1
+		driving = in_pedal_right > 0.01
+		foot_torque_right = in_pedal_right * t_cadence * maxf(pedal_floor, s)
+	else:          # left pedal on its way down
+		power_foot = -1
+		driving = in_pedal_left > 0.01
+		foot_torque_left = in_pedal_left * t_cadence * maxf(pedal_floor, -s)
+	if driving:    # freewheel: otherwise the crank holds its angle
+		crank_angle = fposmod(crank_angle + crank_omega * dt, TAU)
+	var f_drive := (foot_torque_right + foot_torque_left) / (gear_ratio * wheel_radius)
 	var f_drag := 0.0
 	if speed > 0.01:
 		f_drag = 0.5 * RHO * cda * speed * speed + crr * mass * G
-	# braking is limited by grip and by pitching over the front wheel
+	# front brake: limited by grip and by pitching over the front wheel
 	var com_to_front := wheelbase - (com_rear + shift_y)
-	var brake_limit := minf(mu * G, G * com_to_front / com_height)
-	var brake := in_brake * max_brake_decel
-	rear_lift = brake > brake_limit
-	brake = minf(brake, brake_limit)
-	speed = maxf(0.0, speed + ((f_drive - f_drag) / mass - brake) * dt)
-	cadence_rpm = crank_omega * 60.0 / TAU if in_pedal > 0.01 else 0.0
+	var front_limit := minf(mu * G, G * com_to_front / com_height)
+	var front_ask := in_brake_front * max_brake_decel
+	rear_lift = speed > 0.1 and front_ask > front_limit
+	var a_front := minf(front_ask, front_limit)
+	# rear brake: limited by rear tire grip, which falls as braking unloads the rear wheel.
+	#   m a_rear <= mu N_rear,  N_rear = m (g (L - b) - (a_front + a_rear) h) / L
+	var rear_limit := mu * (G * com_to_front - a_front * com_height) / (wheelbase + mu * com_height)
+	rear_limit = maxf(rear_limit, 0.0)
+	var rear_ask := in_brake_rear * max_brake_decel
+	rear_skid = speed > 0.1 and rear_ask > rear_limit
+	var a_rear := minf(rear_ask, rear_limit)
+	speed = maxf(0.0, speed + ((f_drive - f_drag) / mass - a_front - a_rear) * dt)
+	cadence_rpm = crank_omega * 60.0 / TAU if driving else 0.0
 
 	# --- steering command ---
 	var v2 := maxf(speed * speed, 0.25)
@@ -153,6 +202,8 @@ func step(dt: float) -> void:
 	var c := cos(lean)
 	var tip := G * sin(lean) + G * (shift_x / com_height) * c - lat_accel * c
 	tip -= com_rear * speed * steer_rate * c / wheelbase
+	# each pedal push tips the bike toward the pushing foot: roll torque = foot force * w
+	tip += (foot_torque_right - foot_torque_left) / crank_length * pedal_offset / (mass * com_height)
 	var acc := tip / com_height
 	acc -= lean_damping * lean_rate
 	var foot := 1.0 - smoothstep(0.5, 2.5, speed)   # feet on the ground at walking pace
@@ -168,7 +219,8 @@ func step(dt: float) -> void:
 		crashed = true
 		crash_reason = "Tires washed out"
 
-	_advance(dt, speed * tan(steer) / wheelbase)
+	yaw_rate = speed * tan(steer) / wheelbase
+	_advance(dt, yaw_rate)
 
 
 func _advance(dt: float, yaw_rate: float) -> void:
@@ -176,4 +228,3 @@ func _advance(dt: float, yaw_rate: float) -> void:
 	pos_x += speed * sin(heading) * dt
 	pos_z -= speed * cos(heading) * dt
 	wheel_angle = fmod(wheel_angle + speed / wheel_radius * dt, TAU)
-	crank_angle = fmod(crank_angle + speed / wheel_radius / gear_ratio * dt, TAU)

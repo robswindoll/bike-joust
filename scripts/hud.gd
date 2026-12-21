@@ -38,10 +38,12 @@ func _ready() -> void:
 	box.add_child(_manual)
 
 	var help := Label.new()
-	help.text = "GAMEPAD   left stick: steer   RT: pedal   LT: brake\n" \
-		+ "          right stick: shift weight   LB/RB: assist -/+\n" \
+	help.text = "GAMEPAD   left stick: steer   LT/RT: left/right foot\n" \
+		+ "          LB: front brake   RB: rear brake\n" \
+		+ "          right stick: shift weight   D-pad L/R: assist -/+\n" \
 		+ "          Y: reset   B: sideways bump   X: manual steering\n" \
-		+ "KEYBOARD  A/D steer   W pedal   S or Space brake\n" \
+		+ "KEYBOARD  A/D steer   Z/X: left/right foot\n" \
+		+ "          Space: front brake   S: rear brake\n" \
 		+ "          Q/E shift left/right   I/K shift fwd/back\n" \
 		+ "          [ ] assist   R reset   B bump   M manual steering"
 	help.add_theme_font_size_override("font_size", 13)
@@ -67,9 +69,12 @@ func _process(_dt: float) -> void:
 	_assist_label.text = "Balance assist: %d%%" % roundi(m.assist * 100.0)
 	_readout.text = "Speed    %5.1f m/s  (%4.1f mph)\n" % [m.speed, m.speed * 2.23694] \
 		+ "Cadence  %5.0f rpm\n" % m.cadence_rpm \
+		+ "Crank    %5.0f deg  %s foot %s\n" % [rad_to_deg(m.crank_angle), \
+			"RIGHT" if m.power_foot > 0 else "LEFT", "driving" if m.driving else "can push"] \
 		+ "Lean     %+5.1f deg\n" % rad_to_deg(m.lean) \
 		+ "Steer    %+5.1f deg\n" % rad_to_deg(m.steer) \
 		+ "Lateral  %+5.2f g\n" % (m.lat_accel / BikeModel.G) \
 		+ "Weight   x %+4.0f cm   y %+4.0f cm" % [m.shift_x * 100.0, m.shift_y * 100.0] \
-		+ ("\nREAR WHEEL LIFTING - brake limited" if m.rear_lift else "\n")
+		+ ("\nREAR WHEEL LIFTING - front brake limited" if m.rear_lift \
+			else "\nREAR WHEEL SKIDDING - rear brake limited" if m.rear_skid else "\n")
 	_banner.text = (m.crash_reason + "  -  press Y or R to reset") if m.crashed else ""

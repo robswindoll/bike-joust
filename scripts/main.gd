@@ -29,8 +29,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			JOY_BUTTON_Y: _reset()
 			JOY_BUTTON_B: _bump()
 			JOY_BUTTON_X: m.manual_steering = not m.manual_steering
-			JOY_BUTTON_LEFT_SHOULDER: m.assist = clampf(m.assist - 0.1, 0.0, 1.0)
-			JOY_BUTTON_RIGHT_SHOULDER: m.assist = clampf(m.assist + 0.1, 0.0, 1.0)
+			JOY_BUTTON_DPAD_LEFT: m.assist = clampf(m.assist - 0.1, 0.0, 1.0)
+			JOY_BUTTON_DPAD_RIGHT: m.assist = clampf(m.assist + 0.1, 0.0, 1.0)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_R: _reset()
