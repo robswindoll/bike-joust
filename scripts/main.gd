@@ -40,6 +40,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_R: _reset()
 			KEY_B: _bump()
 			KEY_M: m.manual_steering = not m.manual_steering
+			KEY_T: m.trainer_drive = not m.trainer_drive   # smart trainer / gamepad pedals
 			KEY_BRACKETLEFT: m.assist = clampf(m.assist - 0.1, 0.0, 1.0)
 			KEY_BRACKETRIGHT: m.assist = clampf(m.assist + 0.1, 0.0, 1.0)
 			KEY_ESCAPE: get_tree().quit()

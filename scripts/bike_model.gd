@@ -22,6 +22,10 @@ extends RefCounted
 ##   T_left  = in_pedal_left  * T(cadence) * max(pedal_floor, -s)   while s <  0
 ## Freewheel: the crank turns (at wheel speed / gear ratio) only while the foot
 ## whose downstroke it is pushes; otherwise it holds its angle.
+##
+## Trainer drive (trainer_drive = true): measured rider power replaces the feet.
+##   F_drive = min(in_power_w / max(v, 1 m/s), max_crank_torque / (gear_ratio * wheel_radius))
+## The crank turns at in_cadence_rpm and there is no pedal roll torque.
 
 # ---------------- parameters ----------------
 var mass := 90.0              # bike + rider + lance, kg
@@ -60,6 +64,9 @@ const RHO := 1.2
 # ---------------- inputs (set before step) ----------------
 var in_pedal_left := 0.0    # 0..1 left foot push
 var in_pedal_right := 0.0   # 0..1 right foot push
+var trainer_drive := false  # drive mode: false = the two pedal inputs, true = measured power
+var in_power_w := 0.0       # W, rider power from a smart trainer (trainer drive only)
+var in_cadence_rpm := 0.0   # crank rpm from the trainer (trainer drive only)
 var in_brake_front := 0.0   # 0..1
 var in_brake_rear := 0.0    # 0..1
 var in_steer := 0.0    # -1..1  (assisted: lean command; manual: handlebar angle)
@@ -145,9 +152,20 @@ func step(dt: float) -> void:
 	var max_crank_omega := max_cadence_rpm * TAU / 60.0
 	var t_cadence := max_crank_torque * clampf(1.0 - crank_omega / max_crank_omega, 0.0, 1.0)
 	var s := sin(crank_angle)
+	var f_drive := 0.0
 	foot_torque_right = 0.0
 	foot_torque_left = 0.0
-	if s >= 0.0:   # right pedal on its way down
+	if trainer_drive:
+		# Measured power at the current speed. Below 1 m/s the force is held at
+		# P / (1 m/s), and it never exceeds the pedal model's peak wheel force.
+		var f_peak := max_crank_torque / (gear_ratio * wheel_radius)
+		f_drive = minf(maxf(in_power_w, 0.0) / maxf(speed, 1.0), f_peak)
+		power_foot = 1 if s >= 0.0 else -1
+		driving = in_cadence_rpm > 1.0
+		pedal_fight = 0.0
+		# the cranks follow the rider's real cadence so the legs match
+		crank_angle = fposmod(crank_angle + in_cadence_rpm * TAU / 60.0 * dt, TAU)
+	elif s >= 0.0:   # right pedal on its way down
 		power_foot = 1
 		driving = in_pedal_right > 0.01
 		foot_torque_right = in_pedal_right * t_cadence * maxf(pedal_floor, s)
@@ -161,11 +179,12 @@ func step(dt: float) -> void:
 	# feedback only (rumble, HUD); it does not take anything off the drive torque.
 	# Only the wrong foot pushed alone counts: with the right foot driving too
 	# (both held, or the overlap when changing feet) there is nothing to flag.
-	if driving:
-		pedal_fight = 0.0
-	if driving:    # freewheel: otherwise the crank holds its angle
-		crank_angle = fposmod(crank_angle + crank_omega * dt, TAU)
-	var f_drive := (foot_torque_right + foot_torque_left) / (gear_ratio * wheel_radius)
+	if not trainer_drive:
+		if driving:
+			pedal_fight = 0.0
+			# freewheel: otherwise the crank holds its angle
+			crank_angle = fposmod(crank_angle + crank_omega * dt, TAU)
+		f_drive = (foot_torque_right + foot_torque_left) / (gear_ratio * wheel_radius)
 	var f_drag := 0.0
 	if speed > 0.01:
 		f_drag = 0.5 * RHO * cda * speed * speed + crr * mass * G
@@ -183,7 +202,10 @@ func step(dt: float) -> void:
 	rear_skid = speed > 0.1 and rear_ask > rear_limit
 	var a_rear := minf(rear_ask, rear_limit)
 	speed = maxf(0.0, speed + ((f_drive - f_drag) / mass - a_front - a_rear) * dt)
-	cadence_rpm = crank_omega * 60.0 / TAU if driving else 0.0
+	if trainer_drive:
+		cadence_rpm = in_cadence_rpm
+	else:
+		cadence_rpm = crank_omega * 60.0 / TAU if driving else 0.0
 
 	# --- steering command ---
 	var v2 := maxf(speed * speed, 0.25)

@@ -16,7 +16,15 @@ Milestone 1 (rideable bike) runs cleanly on Godot 4.8. Milestone 1.5
 headless checks and scripted crash tests, but its feel and its crash tuning
 HAVE NOT BEEN RIDDEN OR TUNED by Robert yet.
 
-**Next: Robert rides 1.5 and reports; tune from his feedback. Do not start
+Smart-trainer input, phase 1 (read power and cadence from a Wahoo KICKR
+over Bluetooth LE) is written. The game side and the packet parser are
+tested against made-up data (`trainer_bridge.py --simulate` and synthetic
+packets), but the bridge HAS NOT YET CONNECTED TO THE REAL TRAINER.
+
+**Next: Robert tests phase 1 on the trainer and reports (also what
+`tools/trainer_services.txt` lists). Phase 2 (resistance feedback through
+Fitness Machine 0x1826) starts only after that, and only if the trainer
+offers 0x1826. He also still owes a ride report on 1.5. Do not start
 milestone 2 until he says so.**
 
 ## How to run and check
@@ -52,14 +60,33 @@ unless you need screenshots). Keep such scripts out of the project folder.
               Q/E shift weight left/right   I/K forward/back
               [ ] assist   R reset   B bump   M manual steering   Esc quit
 
+    Trainer   T: toggle smart trainer / gamepad pedals
+    mode      power and cadence come from the trainer; LT: front brake,
+              RT: rear brake (analog); LB/RB still brake; Z/X do nothing
+
 Keep this list, the HUD help text in `hud.gd` and `README.txt` in step.
+
+## Smart trainer
+
+    python tools\trainer_bridge.py             connect to the KICKR and forward data
+    python tools\trainer_bridge.py --list      scan and list trainers
+    python tools\trainer_bridge.py --simulate  made-up data, no Bluetooth (for testing)
+
+Python 3.14 is installed; the bridge needs the `bleak` package. Zwift and
+the Wahoo app must be closed or they hold the trainer's connection. To
+test the game side without the trainer, run the bridge with `--simulate`
+and a `--script` test that sets `model.trainer_drive = true`.
 
 ## Layout
 
     project.godot            120 Hz physics tick, Forward+ renderer, Jolt physics
     main.tscn                one Node3D with main.gd; everything else is built in code
     scripts/bike_model.gd    BikeModel: the dynamics. No scene or engine dependencies.
-    scripts/rider_input.gd   RiderInput: gamepad + keyboard -> model inputs
+    scripts/rider_input.gd   RiderInput: gamepad + keyboard (+ trainer) -> model inputs
+    scripts/trainer_link.gd  TrainerLink: receives trainer power/cadence over UDP
+    tools/trainer_bridge.py  Python helper: Bluetooth LE trainer -> UDP (not part of
+                             the Godot project; tools/ has a .gdignore)
+    tools/README.txt         how to run the bridge
     scripts/bike.gd          Bike (Node3D): owns a model, steps it, poses placeholder meshes
                              (frame, crank, pedals, IK legs); on a crash spawns the Jolt bodies
     scripts/chase_camera.gd  ChaseCamera: follows using heading only (never rolls);
@@ -98,6 +125,20 @@ fine once things work, if it helps Robert edit them in the editor.
   nothing off the drive torque. `rider_input.gd` turns it
   into gamepad rumble on the side of the foot at fault (left grip = left
   foot); the HUD shows the same thing in text for keyboard play.
+- **Smart trainer** is a second drive mode, not a replacement: gamepad
+  pedals must keep working exactly as they do. A separate Python program
+  (`tools/trainer_bridge.py`, `bleak`) talks Bluetooth LE using standard
+  GATT only (Cycling Power 0x1818, measurement 0x2A63; no vendor driver)
+  and sends JSON datagrams to UDP 127.0.0.1:47800:
+  `{"power_w":..., "cadence_rpm":..., "connected":true}`, at each trainer
+  update and repeated every 0.25 s. `TrainerLink` listens only while
+  trainer mode is on and treats data older than 1.5 s as lost (power 0).
+  In the model power is just another input: with `trainer_drive` set,
+  `F_drive = min(in_power_w / max(v, 1 m/s), max_crank_torque /
+  (gear_ratio * wheel_radius))`, the per-foot torques and the pedal roll
+  torque are skipped, and the crank turns at `in_cadence_rpm`.
+  Port 47801 is reserved for phase 2 commands from game to bridge
+  (`{"grade_pct":...}`).
 - **Brakes**: front and rear are separate inputs. Front is capped by grip
   and by pitch-over. Rear is capped by rear-tire grip, which falls as
   braking (front or rear) unloads the rear wheel.
@@ -134,6 +175,10 @@ fine once things work, if it helps Robert edit them in the editor.
    1.5. **Individual pedals, legs, crash handoff**: per-foot pedalling
    with a freewheel, split brakes, IK legs, Jolt rigid bodies on a crash.
    (written and machine-checked; waiting for Robert to ride and tune)
+   Side track, **smart trainer**: phase 1 read power and cadence (written,
+   waiting for a test on the real KICKR); phase 2 resistance jolt on a hit
+   via Fitness Machine control point 0x2AD9 (not started; its opcodes and
+   parameter layout still need checking against the FTMS spec).
 2. **Lance**: held on the right; two aim axes (elevation, sweep) on a
    stick or the mouse; its mass and length shift the bike's balance.
 3. **Quintain**: a static target to tune hit detection, impact impulse
