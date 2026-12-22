@@ -71,6 +71,8 @@ func _process(_dt: float) -> void:
 		+ "Cadence  %5.0f rpm\n" % m.cadence_rpm \
 		+ "Crank    %5.0f deg  %s foot %s\n" % [rad_to_deg(m.crank_angle), \
 			"RIGHT" if m.power_foot > 0 else "LEFT", "driving" if m.driving else "can push"] \
+		+ ("         %s FOOT OUT OF SEQUENCE\n" % ("LEFT" if m.power_foot > 0 else "RIGHT") \
+			if m.pedal_fight > 0.05 else "\n") \
 		+ "Lean     %+5.1f deg\n" % rad_to_deg(m.lean) \
 		+ "Steer    %+5.1f deg\n" % rad_to_deg(m.steer) \
 		+ "Lateral  %+5.2f g\n" % (m.lat_accel / BikeModel.G) \

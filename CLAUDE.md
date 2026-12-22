@@ -91,6 +91,11 @@ fine once things work, if it helps Robert edit them in the editor.
   pushes, otherwise it holds its angle. Start and reset put the right
   pedal 60 degrees past top. Each push adds a roll torque toward the
   pushing side (foot force times the lateral pedal offset).
+- **Out-of-sequence feedback**: the model reports `pedal_fight` (0..1) =
+  the upstroke foot's input times |sin(crank_angle)|. It is feedback
+  only and takes nothing off the drive torque. `rider_input.gd` turns it
+  into gamepad rumble on the side of the foot at fault (left grip = left
+  foot); the HUD shows the same thing in text for keyboard play.
 - **Brakes**: front and rear are separate inputs. Front is capped by grip
   and by pitch-over. Rear is capped by rear-tire grip, which falls as
   braking (front or rear) unloads the rear wheel.

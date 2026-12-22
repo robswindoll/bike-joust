@@ -69,6 +69,7 @@ func _physics_process(dt: float) -> void:
 		return   # crashed: the physics engine owns the motion until reset()
 	input.apply(model, dt)
 	model.step(dt)
+	input.feedback(model, dt)
 	_update_pose()
 	if model.crashed:
 		_start_crash()

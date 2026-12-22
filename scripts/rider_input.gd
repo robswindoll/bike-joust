@@ -5,15 +5,22 @@ extends RefCounted
 
 const DEADZONE := 0.12
 const BRAKE_RAMP := 0.3   # s for a brake button to reach full braking
+const FIGHT_THRESHOLD := 0.05   # model.pedal_fight above this counts as out of sequence
+const RUMBLE_STRENGTH := 0.8    # motor level (0..1) at full pedal fight
+const RUMBLE_REFRESH := 0.05    # s between updates sent to the pad
 var _kb_steer := 0.0
 var _kb_shift := 0.0
 var _brake_front := 0.0
 var _brake_rear := 0.0
+var _pad := -1              # gamepad in use, -1 if none
+var _rumbling := false
+var _rumble_wait := 0.0     # s until the next rumble update
 
 
 func apply(model: BikeModel, dt: float) -> void:
 	var pads := Input.get_connected_joypads()
 	var pad: int = pads[0] if pads.size() > 0 else -1
+	_pad = pad
 
 	# keyboard steering ramps so a key tap is not a full-lock jerk
 	_kb_steer = move_toward(_kb_steer, _key_axis(KEY_A, KEY_D) + _key_axis(KEY_LEFT, KEY_RIGHT), 3.0 * dt)
@@ -47,6 +54,33 @@ func apply(model: BikeModel, dt: float) -> void:
 	model.in_brake_rear = _brake_rear
 	model.in_shift_x = clampf(shift_x, -1.0, 1.0)
 	model.in_shift_y = clampf(shift_y, -1.0, 1.0)
+
+
+## Call after model.step(). Rumbles the pad while a foot pushes on its upstroke,
+## i.e. the pedalling is out of sequence. The buzz is on the side of the foot at
+## fault: left grip (the pad's heavy motor) for the left foot, right grip (light
+## motor) for the right.
+func feedback(model: BikeModel, dt: float) -> void:
+	if _pad < 0:
+		return
+	if model.crashed or model.pedal_fight < FIGHT_THRESHOLD:
+		if _rumbling:
+			Input.stop_joy_vibration(_pad)
+			_rumbling = false
+			_rumble_wait = 0.0
+		return
+	_rumble_wait -= dt
+	if _rumble_wait > 0.0:
+		return
+	_rumble_wait = RUMBLE_REFRESH
+	_rumbling = true
+	var level := clampf(model.pedal_fight * RUMBLE_STRENGTH, 0.0, 1.0)
+	# power_foot is the foot allowed to push, so the other one is at fault.
+	# start_joy_vibration(pad, light/right motor, heavy/left motor, seconds)
+	if model.power_foot > 0:
+		Input.start_joy_vibration(_pad, 0.0, level, 3.0 * RUMBLE_REFRESH)
+	else:
+		Input.start_joy_vibration(_pad, level, 0.0, 3.0 * RUMBLE_REFRESH)
 
 
 func _key_axis(neg: Key, pos: Key) -> float:
