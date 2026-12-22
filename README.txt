@@ -20,9 +20,9 @@ CONTROLS
   (PS3 pad in Xbox mode: Y = triangle, B = circle, X = square.)
 
   Pedalling: each foot only drives on its own downstroke, so alternate
-  the triggers. The HUD shows which foot can push. Pushing a foot while
-  its pedal is rising rumbles the gamepad on that side and flags it on
-  the HUD (so holding both triggers still drives, but buzzes).
+  the triggers (or hold both). The HUD shows which foot can push.
+  Pushing only the wrong foot, the one whose pedal is rising, rumbles
+  the gamepad on that side and flags it on the HUD.
 
 FILES
   scripts/bike_model.gd    the physics. All tunable numbers are at the top.

@@ -56,8 +56,8 @@ func apply(model: BikeModel, dt: float) -> void:
 	model.in_shift_y = clampf(shift_y, -1.0, 1.0)
 
 
-## Call after model.step(). Rumbles the pad while a foot pushes on its upstroke,
-## i.e. the pedalling is out of sequence. The buzz is on the side of the foot at
+## Call after model.step(). Rumbles the pad while only the wrong foot pushes (the
+## one on its upstroke), i.e. the pedalling is out of sequence. The buzz is on the side of the foot at
 ## fault: left grip (the pad's heavy motor) for the left foot, right grip (light
 ## motor) for the right.
 func feedback(model: BikeModel, dt: float) -> void:

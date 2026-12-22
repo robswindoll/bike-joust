@@ -97,7 +97,7 @@ var power_foot := 1      # whose downstroke it is: +1 right, -1 left
 var driving := false     # that foot is pushing, so the crank is turning
 var foot_torque_left := 0.0    # N*m at the crank
 var foot_torque_right := 0.0   # N*m at the crank
-var pedal_fight := 0.0   # 0..1, how hard the foot on its upstroke is pushing against the crank
+var pedal_fight := 0.0   # 0..1, wrong foot pushed alone: the upstroke foot pushes, the other does not
 
 
 func reset(x := 0.0, z := 0.0, hdg := 0.0) -> void:
@@ -159,6 +159,10 @@ func step(dt: float) -> void:
 		pedal_fight = in_pedal_right * -s
 	# pedal_fight: the other foot is pushing on its rising pedal. It is reported for
 	# feedback only (rumble, HUD); it does not take anything off the drive torque.
+	# Only the wrong foot pushed alone counts: with the right foot driving too
+	# (both held, or the overlap when changing feet) there is nothing to flag.
+	if driving:
+		pedal_fight = 0.0
 	if driving:    # freewheel: otherwise the crank holds its angle
 		crank_angle = fposmod(crank_angle + crank_omega * dt, TAU)
 	var f_drive := (foot_torque_right + foot_torque_left) / (gear_ratio * wheel_radius)
