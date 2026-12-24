@@ -243,9 +243,12 @@ async def run_connection(device, sender: Sender, state: dict) -> None:
                 "PRESENT - resistance control is possible" if has_ftms else "NOT offered"))
             state["services_saved"] = True
         if client.services.get_characteristic(CYCLING_POWER_MEASUREMENT) is None:
-            print("This device has no Cycling Power Measurement (0x2A63); giving up on it.")
-            state["give_up"] = True
-            return
+            # Seen on a KICKR CORE going to sleep: Windows connects but lists
+            # only part of the services. Treat it as a failed connection and
+            # retry; the trainer answers properly once it is awake again.
+            raise RuntimeError(
+                "connected, but Cycling Power Measurement (0x2A63) was not listed "
+                "(trainer asleep or still waking?)")
         await client.start_notify(CYCLING_POWER_MEASUREMENT, on_measurement)
         print("Connected. Sending power and cadence to the game on UDP %s:%d. Ctrl+C stops." % UDP_ADDR)
         last_print = 0.0
